@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 from core.database import open_db, rebuild_fts
-from core.rag import assess_evidence, build_fts_query, build_query_plan, retrieve
+from core.rag import build_fts_query, build_query_plan, evaluate_evidence, retrieve
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DB_PATH = BASE_DIR / "demo" / "showcase.db"
@@ -83,11 +83,27 @@ def cmd_ask(args):
             print(f"     Preview: {c['text'][:60]}...")
 
     # Execute Grounding
-    grounding_status = assess_evidence(query, contexts)
-    
+    grounding = evaluate_evidence(query, contexts)
+    grounding_status = grounding["status"]
+
     if args.explain:
         print("\n4. Grounding Assessment:")
         print(f"   Decision: {grounding_status}")
+        print(f"   Reason: {grounding['decision_reason']}")
+        print(f"   Required Phrases: {grounding['required_phrases']}")
+        print(f"   Additional Terms: {grounding['additional_terms']}")
+        if not grounding["passages"]:
+            print("   (No passages retrieved)")
+        for i, coverage in enumerate(grounding["passages"], start=1):
+            source = coverage["source"] or "unknown source"
+            title = coverage["doc_title"] or "unknown title"
+            print(f"   Passage {i} | Source: {source} | {title}")
+            print(f"     Phrases found: {coverage['phrases_found']}")
+            print(f"     Phrases missing: {coverage['phrases_missing']}")
+            print(f"     Terms found: {coverage['terms_found']}")
+            print(f"     Terms missing: {coverage['terms_missing']}")
+            complete = "Yes" if coverage["coverage_complete"] else "No"
+            print(f"     Passage coverage complete: {complete}")
         print("="*50 + "\n")
 
     # Standard Dry-Run Output
@@ -96,7 +112,7 @@ def cmd_ask(args):
         print(f"Grounding Status: {grounding_status}\n")
         
         if grounding_status == "INSUFFICIENT_CONTEXT":
-            print("Action: HALT. Refusing LLM call to prevent hallucination.")
+            print("Action: HALT. Refusing LLM call to prevent hallucination. (Simulation only.)")
         else:
             print("Retrieved Contexts:")
             for i, c in enumerate(contexts):
@@ -104,9 +120,9 @@ def cmd_ask(args):
                 print(f"{c['text']}\n")
                 
             if grounding_status == "WEAKLY_GROUNDED":
-                print("Action: Appending WEAK_CONTEXT warning to LLM prompt. Proceeding to LLM...")
+                print("Action: Simulation only - would append WEAK_CONTEXT warning before a hypothetical LLM call.")
             else:
-                print("Action: Proceeding to LLM...")
+                print("Action: Simulation only - would proceed to a hypothetical LLM call.")
 
     con.close()
 

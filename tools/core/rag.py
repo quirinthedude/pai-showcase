@@ -164,48 +164,131 @@ def retrieve(
     # Return sliced to the requested original `k` limit
     return fts_q, results[:k]
 
-def assess_evidence(query: str, contexts: List[Dict[str, Any]], min_hits: int = 1) -> str:
-    if not contexts:
-        return "INSUFFICIENT_CONTEXT"
+def _normalize_match_text(text: str) -> str:
+    return re.sub(r"\s+", " ", (text or "").lower())
 
+
+def _phrase_in_text(phrase: str, normalized_text: str) -> bool:
+    normalized_phrase = _normalize_match_text(phrase).strip()
+    if not normalized_phrase:
+        return False
+    pattern = r"(?<!\w)" + re.escape(normalized_phrase) + r"(?!\w)"
+    return re.search(pattern, normalized_text) is not None
+
+
+def _term_in_text(term: str, normalized_text: str) -> bool:
+    return re.search(r"\b" + re.escape(term) + r"\b", normalized_text) is not None
+
+
+def _phrase_words(phrase: str) -> List[str]:
+    return re.findall(r"[^\W_]+", phrase.lower())
+
+
+def evaluate_evidence(
+    query: str,
+    contexts: List[Dict[str, Any]],
+    min_hits: int = 1,
+) -> Dict[str, Any]:
     plan = build_query_plan(query)
-    fts_tokens = plan.terms
-    required_phrases = plan.phrases
+    required_phrases = list(plan.phrases)
+    phrase_words = {
+        word for phrase in required_phrases for word in _phrase_words(phrase)
+    }
+    additional_terms = [term for term in plan.terms if term not in phrase_words]
+    required_overlap = max(1, len(plan.terms) - 1)
 
+    passages: List[Dict[str, Any]] = []
     term_overlap_max = 0
-    exact_phrase_match = False
+    any_coverage_complete = False
 
-    for c in contexts:
-        text_lower = c.get("text", "").lower()
+    for context in contexts:
+        normalized_text = _normalize_match_text(context.get("text", ""))
+        phrases_found = [
+            phrase for phrase in required_phrases
+            if _phrase_in_text(phrase, normalized_text)
+        ]
+        phrases_missing = [
+            phrase for phrase in required_phrases
+            if phrase not in phrases_found
+        ]
+        terms_found = [
+            term for term in additional_terms
+            if _term_in_text(term, normalized_text)
+        ]
+        terms_missing = [
+            term for term in additional_terms
+            if term not in terms_found
+        ]
+        term_overlap = sum(
+            1 for term in plan.terms
+            if _term_in_text(term, normalized_text)
+        )
+        term_overlap_max = max(term_overlap_max, term_overlap)
 
-        if not exact_phrase_match:
-            for p in required_phrases:
-                if p.lower() in text_lower:
-                    exact_phrase_match = True
+        if required_phrases:
+            coverage_complete = not phrases_missing and not terms_missing
+        elif len(plan.terms) > 1:
+            coverage_complete = term_overlap >= required_overlap
+        else:
+            coverage_complete = term_overlap >= 1
 
-        overlap = 0
-        for t in fts_tokens:
-            matches = len(re.findall(r'\b' + re.escape(t) + r'\b', text_lower))
-            if matches > 0:
-                overlap += 1
+        if coverage_complete:
+            any_coverage_complete = True
 
-        if overlap > term_overlap_max:
-            term_overlap_max = overlap
+        passages.append(
+            {
+                "doc_title": context.get("doc_title", ""),
+                "source": (
+                    context.get("pdf_path")
+                    or context.get("source")
+                    or ""
+                ),
+                "phrases_found": phrases_found,
+                "phrases_missing": phrases_missing,
+                "terms_found": terms_found,
+                "terms_missing": terms_missing,
+                "term_overlap": term_overlap,
+                "coverage_complete": coverage_complete,
+            }
+        )
 
-    if term_overlap_max == 0:
-        return "INSUFFICIENT_CONTEXT"
+    if not contexts:
+        status = "INSUFFICIENT_CONTEXT"
+        decision_reason = "no passages were retrieved"
+    elif term_overlap_max == 0:
+        status = "INSUFFICIENT_CONTEXT"
+        decision_reason = "no query term or phrase overlaps the retrieved text"
+    elif len(plan.terms) <= 1:
+        status = "WEAKLY_GROUNDED"
+        decision_reason = (
+            "single-term policy: one filtered term is not enough for GROUNDED, "
+            "even when passage coverage is complete"
+        )
+    elif len(contexts) < min_hits:
+        status = "WEAKLY_GROUNDED"
+        decision_reason = (
+            f"min_hits not met: {len(contexts)} passage(s) retrieved, "
+            f"{min_hits} required"
+        )
+    elif any_coverage_complete:
+        status = "GROUNDED"
+        decision_reason = (
+            "at least one passage covers all required phrases and additional terms"
+        )
+    else:
+        status = "WEAKLY_GROUNDED"
+        decision_reason = (
+            "useful partial hits found, but no single passage covers the full query"
+        )
 
-    if required_phrases and not exact_phrase_match:
-        return "WEAKLY_GROUNDED"
+    return {
+        "status": status,
+        "decision_reason": decision_reason,
+        "required_phrases": required_phrases,
+        "additional_terms": additional_terms,
+        "passages": passages,
+    }
 
-    required_overlap = max(1, len(fts_tokens) - 1)
-    if len(fts_tokens) > 1 and term_overlap_max < required_overlap and not exact_phrase_match:
-        return "WEAKLY_GROUNDED"
 
-    if len(fts_tokens) == 1:
-        return "WEAKLY_GROUNDED"
-
-    if len(contexts) < min_hits:
-        return "WEAKLY_GROUNDED"
-
-    return "GROUNDED"
+def assess_evidence(query: str, contexts: List[Dict[str, Any]], min_hits: int = 1) -> str:
+    return evaluate_evidence(query, contexts, min_hits=min_hits)["status"]

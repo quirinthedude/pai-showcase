@@ -20,10 +20,18 @@ This document provides a concise overview of the exact data flow in the PAI RAG 
    - The chunks are definitively sorted, placing chunks with exact phrase matches at the very top.
 5. **System-Controlled Grounding (`assess_evidence`):**
    - Before the LLM is ever invoked, a programmatic check evaluates the top contexts.
-   - If there is 0 overlap between the query tokens and the retrieved text -> `INSUFFICIENT_CONTEXT`.
-   - If there is partial overlap but critical exact phrases are missing -> `WEAKLY_GROUNDED`.
-   - If overlap is high and phrases match -> `GROUNDED`.
-6. **Response Contract (Dry-Run / Final Output):**
-   - If the state is `INSUFFICIENT_CONTEXT`, the pipeline HALTS and refuses to call the LLM to prevent hallucination.
-   - If the state is `WEAKLY_GROUNDED`, a hardcoded warning is injected into the prompt forcing the LLM to acknowledge the context is weak.
-   - In this V1 Showcase, the pipeline intentionally halts at this step to output the `GROUNDING STATUS` via the `--explain` debugger.
+   - If there is 0 overlap between the query tokens and the retrieved text ->
+     `INSUFFICIENT_CONTEXT`.
+   - For queries with quoted phrases, `GROUNDED` requires every required phrase (as a
+     word-boundary match) and every additional filtered term to occur in the same passage.
+     Useful passages that cover only part of the query remain visible and are classified
+     `WEAKLY_GROUNDED`.
+   - For queries without phrases, the existing term-overlap threshold applies; a single-term
+     query is always `WEAKLY_GROUNDED`, even when a passage covers that term completely.
+   - `--explain` prints the public source, matched and missing phrases/terms, and per-passage
+     coverage completeness separately from the overall decision and its reason.
+6. **Response Contract (Dry-Run / Simulation Output):**
+   - If the state is `INSUFFICIENT_CONTEXT`, the dry-run output reports that a model call would be refused.
+   - If the state is `WEAKLY_GROUNDED`, the dry-run output reports that a weak-context warning would be prepended before a hypothetical model call.
+   - If the state is `GROUNDED`, the dry-run output reports that a hypothetical model call would proceed.
+   - In this V1 Showcase no live LLM is called; the CLI prints the deterministic simulation status and, with `--explain`, the grounding decision with its reason and per-passage coverage.
