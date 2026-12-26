@@ -8,6 +8,29 @@ Orchestrator** system. The original project contains personal data, private memo
 conversation history, and more complex orchestration logic. This public version isolates one
 reviewable technical slice: retrieval, reranking, and pre-LLM grounding decisions.
 
+## Demo in One Minute
+
+The demo is a deterministic local simulation: no live LLM is called and no network access is
+required. The demo database is generated locally and ignored by git.
+
+```bash
+python3 tools/pai ingest demo/sample_corpus
+python3 tools/pai ask "what is in our control?" --dry-run
+python3 tools/pai ask "what is the recipe for chocolate cake?" --dry-run
+python3 tools/pai ask '"our control" climate change' --explain
+```
+
+Actual results on the demo corpus:
+
+- `what is in our control?` → `Grounding Status: GROUNDED` with two Epictetus passages.
+- `what is the recipe for chocolate cake?` → `Grounding Status: INSUFFICIENT_CONTEXT`; the
+  pipeline halts without calling a model.
+- Boundary case `"our control" climate change` → `Decision: WEAKLY_GROUNDED`. Both
+  Epictetus passages stay visible as useful partial hits, while `--explain` lists the public
+  passage source, the missing terms `climate` and `change` (`Passage coverage complete: No`),
+  and the separate decision reason (`useful partial hits found, but no single passage covers
+  the full query`).
+
 ## What This Showcases
 
 - **CLI-first architecture:** a small command-line entrypoint for ingestion and retrieval.
@@ -17,7 +40,7 @@ reviewable technical slice: retrieval, reranking, and pre-LLM grounding decision
 - **System-controlled grounding:** `assess_evidence` classifies retrieved context as
   `GROUNDED`, `WEAKLY_GROUNDED`, or `INSUFFICIENT_CONTEXT` before any LLM call would happen.
 - **Transparent debugging:** `--explain` prints the query plan, FTS5 query, scoring signals,
-  and final grounding decision.
+  per-passage phrase/term coverage, and final grounding decision.
 
 ## What Is Intentionally Excluded
 
@@ -33,34 +56,6 @@ To protect private data and keep the review path short, this showcase omits:
 - Python 3.10+
 - SQLite with FTS5 enabled, which is included in standard Python builds on most systems
 - No runtime Python dependencies for the demo path
-
-## Quick Start
-
-The demo database is generated locally and ignored by git.
-
-```bash
-python3 tools/pai ingest demo/sample_corpus
-```
-
-## Demo Commands
-
-Grounded query:
-
-```bash
-python3 tools/pai ask "what is in our control?" --dry-run
-```
-
-Graceful degradation for out-of-corpus questions:
-
-```bash
-python3 tools/pai ask "what is the recipe for chocolate cake?" --dry-run
-```
-
-Transparent debugger:
-
-```bash
-python3 tools/pai ask '"our control"' --explain
-```
 
 ## Development Checks
 
